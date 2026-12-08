@@ -97,7 +97,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: decompiled
-          key: aiai-source-v1-vineflower-1.12.0-\${{ steps.download.outputs.jar_sha }}
+          key: aiai-source-v1-vineflower-1.12.0-${{ steps.download.outputs.jar_sha }}
 
       - name: Decompile and analyze Java source
         shell: bash
@@ -125,7 +125,7 @@ jobs:
               --ignore-invalid-bytecode=1 \
               --dump-exception-on-error=1 \
               --decompiler-comments=1 \
-              "\${args[@]}" \
+              "${args[@]}" \
               work/aiai.jar decompiled/source \
               > decompiled/vineflower.log 2>&1
             result=$?
