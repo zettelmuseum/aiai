@@ -143,7 +143,40 @@ jobs:
           cat probe/report.md
           echo "::endgroup::"
 
-      - name: Test D8 conversion of the actual Java 21 JAR
+      - name: Inspect nested JARs and JavaFX requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p probe/nested
+          python3 - <<'PY'
+          import zipfile, pathlib
+          jar = zipfile.ZipFile("probe/aiai.jar")
+          names = jar.namelist()
+          print("Outer JAR entries matching Main and nested archives:")
+          for name in names:
+              if "aiai/Main" in name or name.lower().endswith(".jar"):
+                  print(name)
+          for name in names:
+              if name.lower().endswith(".jar"):
+                  target = pathlib.Path("probe/nested") / pathlib.Path(name).name
+                  target.write_bytes(jar.read(name))
+                  print("Extracted", name, "->", target, target.stat().st_size)
+          print("aiai/Main$1.class present:", "aiai/Main$1.class" in names)
+          PY
+          {
+            echo
+            echo "## Nested JAR inventory"
+            find probe/nested -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
+            echo
+            echo "## JavaFX references in application classes"
+            jdeps --multi-release 21 --ignore-missing-deps -verbose:class probe/aiai.jar 2>&1 | grep -E 'aiai\\.Main|javafx\\.' | head -n 120 || true
+            echo
+            echo "## Main class bytecode details"
+            javap -classpath probe/aiai.jar -verbose aiai.Main 2>&1 | grep -E 'major version|NestHost|NestMembers|Main\\$1|javafx' | head -n 100 || true
+          } | tee -a probe/report.md
+          cat probe/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test D8 conversion with all packaged JARs
         shell: bash
         run: |
           set -euo pipefail
@@ -152,13 +185,15 @@ jobs:
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           D8="$SDK_ROOT/build-tools/35.0.0/d8"
           mkdir -p probe/dex
+          mapfile -t inputs < <(find probe/nested -type f -name '*.jar' | sort)
+          inputs+=(probe/aiai.jar)
           set +e
-          "$D8" --min-api 29 --output probe/dex probe/aiai.jar > probe/d8.log 2>&1
+          "$D8" --min-api 29 --output probe/dex "${inputs[@]}" > probe/d8.log 2>&1
           result=$?
           set -e
           {
             echo
-            echo "D8 conversion result:"
+            echo "D8 conversion result (all packaged JARs):"
             echo "Exit code: $result"
             cat probe/d8.log
             if [ "$result" -eq 0 ]; then
