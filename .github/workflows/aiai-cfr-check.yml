@@ -176,10 +176,11 @@ jobs:
               --silent true \
               --comments false \
               --showversion false \
-              --recover true \
               --forcetopsort true \
-              --forceretpropagate true \
-              --recovertypeclash true \
+              --forcetopsortaggress true \
+              --forcecondpropagate true \
+              --forcereturningifs true \
+              --aggressivedocopy 2 \
               --lenient true \
               --allowcorrecting true \
               --labelledblocks true \
