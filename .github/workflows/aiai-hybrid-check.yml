@@ -222,9 +222,19 @@ jobs:
           echo "CFR replacement source files: $java_count (exit code $result)" | tee -a "$GITHUB_STEP_SUMMARY"
           tail -n 100 cfr-selected/cfr.log || true
           if [ "$java_count" -gt 0 ]; then
-            cp -a cfr-selected/source/. hybrid-source/
+            while IFS= read -r -d '' src; do
+              rel="${src#cfr-selected/source/}"
+              case "$rel" in
+                aiai/analysis/performance/Performance.java|aiai/core/domain/ParametersDialog.java|aiai/analysis/Play.java|mogal/ops/game/rule/evaluate/SurroundCapture.java)
+                  echo "Keeping Procyon version for $rel (CFR emitted invalid GOTO bytecode structure)."
+                  continue
+                  ;;
+              esac
+              mkdir -p "hybrid-source/$(dirname "$rel")"
+              cp "$src" "hybrid-source/$rel"
+            done < <(find cfr-selected/source -type f -name '*.java' -print0)
           fi
-          echo "Hybrid Java files after CFR: $(find hybrid-source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Hybrid Java files after selective CFR: $(find hybrid-source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Compile hybrid source with Java 21
         shell: bash
