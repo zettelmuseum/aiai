@@ -180,12 +180,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          {
-            echo
-            echo "## Main class bytecode and nestmate references"
-            jar tf probe/aiai.jar | grep -E '^aiai/Main(\\$[^/]*)?\\.class        shell: bash
-        run: |
-          set -euo pipefail
           SDK_ROOT="$ANDROID_HOME"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
