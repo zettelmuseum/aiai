@@ -1,0 +1,190 @@
+name: Ai Ai hybrid decompilation repair
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aiai-hybrid-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aiai-hybrid-check
+  cancel-in-progress: true
+
+jobs:
+  hybrid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache original Ai Ai distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aiai/ai-ai.zip
+          key: aiai-original-zip-2026-11-v1
+
+      - name: Restore Vineflower source cache
+        uses: actions/cache@v4
+        with:
+          path: decompiled
+          key: aiai-source-v1-vineflower-1.12.0-6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95
+
+      - name: Cache Procyon 0.6.0
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aiai/procyon-decompiler-0.6.0.jar
+          key: aiai-procyon-0.6.0-v1
+
+      - name: Stage source and extract original classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95"
+          if [ ! -f decompiled/.complete ] || ! grep -qx "$expected" decompiled/.complete; then
+            echo "::error::Vineflower cache for the expected original JAR was not restored."
+            exit 1
+          fi
+          mkdir -p "$HOME/.cache/aiai" work/classes procyon-selected/source hybrid-source
+          archive="$HOME/.cache/aiai/ai-ai.zip"
+          if [ ! -s "$archive" ] || ! unzip -tq "$archive" >/dev/null 2>&1; then
+            rm -f "$archive"
+            curl --fail --location --retry 4 --retry-all-errors \
+              "http://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
+              --output "$archive.tmp"
+            unzip -tq "$archive.tmp" >/dev/null
+            mv "$archive.tmp" "$archive"
+          fi
+          unzip -p "$archive" "ai ai/ai ai.jar" > work/aiai.jar
+          actual="$(sha256sum work/aiai.jar | cut -d' ' -f1)"
+          test "$actual" = "$expected"
+          python3 - <<'PY'
+          import pathlib, zipfile
+          z = zipfile.ZipFile("work/aiai.jar")
+          root = pathlib.Path("work/classes")
+          n = 0
+          for name in z.namelist():
+              if name.endswith(".class"):
+                  target = root / pathlib.PurePosixPath(name)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(z.read(name))
+                  n += 1
+          print(f"Extracted {n} original class files.")
+          PY
+          cp -a decompiled/source/. hybrid-source/
+          echo "Vineflower Java files: $(find hybrid-source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Decompile only the 23 compile-failing classes with Procyon
+        shell: bash
+        run: |
+          set -euo pipefail
+          procyon="$HOME/.cache/aiai/procyon-decompiler-0.6.0.jar"
+          expected="821da96012fc69244fa1ea298c90455ee4e021434bc796d3b9546ab24601b779"
+          if [ ! -s "$procyon" ] || [ "$(sha256sum "$procyon" | cut -d' ' -f1)" != "$expected" ]; then
+            rm -f "$procyon"
+            curl --fail --location --retry 4 --retry-all-errors \
+              "https://github.com/mstrobel/procyon/releases/download/v0.6.0/procyon-decompiler-0.6.0.jar" \
+              --output "$procyon"
+          fi
+          test "$(sha256sum "$procyon" | cut -d' ' -f1)" = "$expected"
+
+          classes=(
+            aiai/core/domain/DomainWrapper
+            game/BaseGame
+            game/ae/benediction/BenedictionGame
+            game/parker/CamelotGameDrawer
+            game/chess/ChessEngine
+            game/chess/ChessImmutables
+            game/ae/acnos/AcnosGame
+            game/hermetica/Hermetica
+            aiai/analysis/Play
+            game/NaviaDratp2/NaviaDratpGame
+            game/NaviaDratp2/NaviaDratpInvariants
+            game/Shibumi/ShibumiGames
+            game/Shibumi/ShibumiGoals
+            game/chess/piece/ChessConstants
+            game/Tak/TakGame
+            game/Santorini/SantoriniHeuristics
+            game/Santorini/SantoriniGame
+            game/Santorini/SantoriniOracle
+            game/Jotunheim/JotunheimGame
+            game/Jotunheim/JotunheimHeuristics
+            game/Jotunheim/JotunheimPowerSelection
+            game/cf/emergo/Emergo
+            game/VincentEveraert/exxit/Exxit
+          )
+          inputs=()
+          for class in "\${classes[@]}"; do
+            file="work/classes/$class.class"
+            if [ ! -f "$file" ]; then
+              echo "::error::Missing original class file: $file"
+              exit 1
+            fi
+            inputs+=("$file")
+          done
+
+          set +e
+          java -Xmx4g -jar "$procyon" -o procyon-selected/source "\${inputs[@]}" \
+            > procyon-selected/procyon.log 2>&1
+          result=$?
+          set -e
+          echo "$result" > procyon-selected/procyon-exit-code.txt
+          java_count="$(find procyon-selected/source -type f -name '*.java' | wc -l)"
+          echo "Procyon replacement source files: $java_count (exit code $result)" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat procyon-selected/procyon.log | tail -n 100 || true
+          if [ "$java_count" -lt 20 ]; then
+            echo "::error::Procyon emitted too few replacement files."
+            exit 1
+          fi
+
+          cp -a procyon-selected/source/. hybrid-source/
+          echo "Hybrid Java files: $(find hybrid-source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compile hybrid source with Java 21
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p hybrid-classes
+          find hybrid-source -type f -name '*.java' -print > hybrid-sources.args
+          set +e
+          javac -Xmaxerrs 2000 -encoding UTF-8 -source 21 -target 21 -Xlint:none \
+            -d hybrid-classes @hybrid-sources.args > hybrid-javac.log 2>&1
+          result=$?
+          set -e
+          echo "$result" > hybrid-javac-exit-code.txt
+          error_count="$(grep -c 'error:' hybrid-javac.log || true)"
+          class_count="$(find hybrid-classes -type f -name '*.class' | wc -l)"
+          {
+            echo "Hybrid compile exit code: $result"
+            echo "Hybrid javac errors: $error_count"
+            echo "Hybrid classes emitted: $class_count"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -n 160 hybrid-javac.log || true
+          (
+            cd hybrid-source
+            zip -q -r ../aiai-hybrid-source.zip . -i '*.java'
+          )
+
+      - name: Upload hybrid source and compile diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiai-vineflower-procyon-hybrid
+          path: |
+            aiai-hybrid-source.zip
+            procyon-selected/procyon.log
+            procyon-selected/procyon-exit-code.txt
+            hybrid-javac.log
+            hybrid-javac-exit-code.txt
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 1
