@@ -1,0 +1,221 @@
+name: Ai Ai Codename One desktop compatibility probe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aiai-cn1-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aiai-cn1-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Restore decompiled source cache
+        uses: actions/cache@v4
+        with:
+          path: decompiled
+          key: aiai-source-v1-vineflower-1.12.0-6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95
+
+      - name: Cache original Ai Ai distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aiai/ai-ai.zip
+          key: aiai-original-zip-2026-11-v1
+
+      - name: Cache Codename One Maven dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/com/codenameone
+          key: aiai-cn1-m2-linux-7.0.210-desktop-v1
+
+      - name: Stage decompiled source and original resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f decompiled/.complete ] || ! grep -qx "6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95" decompiled/.complete; then
+            echo "::error::Matching decompiled-source cache was not restored."
+            exit 1
+          fi
+
+          mkdir -p "$HOME/.cache/aiai" work desktop-src/src/main/java desktop-src/src/main/resources
+          archive="$HOME/.cache/aiai/ai-ai.zip"
+          if [ ! -s "$archive" ] || ! unzip -tq "$archive" >/dev/null 2>&1; then
+            rm -f "$archive"
+            curl --fail --location --retry 4 --retry-all-errors \
+              "http://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
+              --output "$archive.tmp"
+            unzip -tq "$archive.tmp" >/dev/null
+            mv "$archive.tmp" "$archive"
+          fi
+          unzip -p "$archive" "ai ai/ai ai.jar" > work/aiai.jar
+          actual="$(sha256sum work/aiai.jar | cut -d' ' -f1)"
+          test "$actual" = "6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95"
+
+          unzip -q decompiled/aiai-decompiled-source.zip -d desktop-src/src/main/java
+
+          python3 - <<'PY'
+          import pathlib, zipfile
+          source = zipfile.ZipFile("work/aiai.jar")
+          root = pathlib.Path("desktop-src/src/main/resources")
+          count = 0
+          total = 0
+          for info in source.infolist():
+              name = info.filename
+              if info.is_dir() or name.endswith((".class", ".jar")) or name.startswith("META-INF/"):
+                  continue
+              target = root / pathlib.PurePosixPath(name)
+              target.parent.mkdir(parents=True, exist_ok=True)
+              data = source.read(name)
+              target.write_bytes(data)
+              count += 1
+              total += len(data)
+          print(f"Restored {count} original non-class resources ({total} bytes).")
+          PY
+
+          cat > desktop-src/pom.xml <<'EOF'
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>de.zettelmuseum</groupId>
+            <artifactId>aiai-desktop-sources</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <properties>
+              <maven.compiler.release>21</maven.compiler.release>
+              <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+            </properties>
+          </project>
+          EOF
+
+          echo "Decompiled Java files: $(find desktop-src/src/main/java -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Original resources: $(find desktop-src/src/main/resources -type f | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Original resource bytes: $(du -sb desktop-src/src/main/resources | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure Codename One Maven repositories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.m2"
+          cat > "$HOME/.m2/settings.xml" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+            <profiles>
+              <profile>
+                <id>codenameone</id>
+                <repositories>
+                  <repository>
+                    <id>codenameone</id>
+                    <url>https://repo.codenameone.com/maven2</url>
+                    <releases><enabled>true</enabled></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                  </repository>
+                </repositories>
+                <pluginRepositories>
+                  <pluginRepository>
+                    <id>codenameone-plugins</id>
+                    <url>https://repo.codenameone.com/maven2</url>
+                    <releases><enabled>true</enabled></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                  </pluginRepository>
+                </pluginRepositories>
+              </profile>
+            </profiles>
+            <activeProfiles><activeProfile>codenameone</activeProfile></activeProfiles>
+            <pluginGroups><pluginGroup>com.codenameone</pluginGroup></pluginGroups>
+          </settings>
+          EOF
+          mvn -version
+
+      - name: Generate Codename One application project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp archetype:generate \
+            -DarchetypeGroupId=com.codenameone \
+            -DarchetypeArtifactId=cn1app-archetype \
+            -DarchetypeVersion=LATEST \
+            -DgroupId=de.zettelmuseum \
+            -DartifactId=aiai-android \
+            -Dversion=1.0-SNAPSHOT \
+            -DmainName=AIAIApp \
+            -DinteractiveMode=false
+
+          test -f aiai-android/pom.xml
+          echo "Generated Codename One project." | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -n -E 'codenameone-maven-plugin|cn1.version|cn1.plugin.version' aiai-android/pom.xml || true
+          find aiai-android -maxdepth 2 -name pom.xml -print
+
+      - name: Import Ai Ai desktop application into Codename One
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -f aiai-android/pom.xml \
+            cn1:import-desktop-project \
+            -Dcn1.desktop.import="$GITHUB_WORKSPACE/desktop-src" \
+            -Dcn1.desktop.mainClass=aiai.Main \
+            | tee import-desktop.log
+          test -d aiai-android/common/src/main/desktop
+          echo "Codename One desktop compatibility profile imported." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compile and generate desktop port report
+        shell: bash
+        run: |
+          set +e
+          set -o pipefail
+          mvn -B -ntp -f aiai-android/pom.xml \
+            -DskipTests \
+            -Dcn1.desktop.report="$GITHUB_WORKSPACE/desktop-port-report.md" \
+            package 2>&1 | tee codenameone-build.log
+          result=$?
+          set -e
+          echo "$result" > codenameone-build-exit-code.txt
+          echo "Codename One package exit code: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          if [ -f desktop-port-report.md ]; then
+            cat desktop-port-report.md
+          else
+            report="$(find aiai-android -type f \( -name 'desktop-port-report.md' -o -name 'compliance_check.txt' \) | head -n 1)"
+            if [ -n "$report" ]; then
+              cp "$report" desktop-port-report.md
+              cat desktop-port-report.md
+            else
+              echo "Codename One did not generate the desktop port report." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          find aiai-android/common/target -maxdepth 4 -type f \( -name '*.md' -o -name '*.txt' \) -print 2>/dev/null | head -n 100 || true
+          exit 0
+
+      - name: Upload Codename One compatibility results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiai-codenameone-compatibility-report
+          path: |
+            desktop-port-report.md
+            codenameone-build.log
+            codenameone-build-exit-code.txt
+            import-desktop.log
+            desktop-src/pom.xml
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6
