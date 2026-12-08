@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           mkdir -p probe
           curl --fail --location --retry 4 --retry-all-errors \
-            "https://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
+            "http://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
             --output probe/ai-ai.zip
           echo "Archive size:"
           du -h probe/ai-ai.zip
@@ -62,7 +62,7 @@ jobs:
           {
             echo "## Ai Ai archive"
             echo
-            echo "- Download URL: https://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip"
+            echo "- Download URL: http://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip"
             echo "- Archive bytes: $(stat -c %s probe/ai-ai.zip)"
             echo "- JAR count: $jar_count"
             echo "- Selected JAR: $selected"
