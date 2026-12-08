@@ -108,6 +108,7 @@ jobs:
             game/BaseGame
             game/ae/benediction/BenedictionGame
             game/parker/CamelotGameDrawer
+            game/parker/CamelotGame
             game/chess/ChessEngine
             game/chess/ChessImmutables
             game/ae/acnos/AcnosGame
