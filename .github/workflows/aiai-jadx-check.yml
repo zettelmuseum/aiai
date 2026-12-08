@@ -1,0 +1,173 @@
+name: Ai Ai JADX Java reconstruction and compile check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aiai-jadx-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aiai-jadx-check
+  cancel-in-progress: true
+
+jobs:
+  jadx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache original Ai Ai distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aiai/ai-ai.zip
+          key: aiai-original-zip-2026-11-v1
+
+      - name: Download original Ai Ai JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/aiai" work
+          archive="$HOME/.cache/aiai/ai-ai.zip"
+          if [ ! -s "$archive" ] || ! unzip -tq "$archive" >/dev/null 2>&1; then
+            rm -f "$archive"
+            curl --fail --location --retry 4 --retry-all-errors \
+              "http://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
+              --output "$archive.tmp"
+            unzip -tq "$archive.tmp" >/dev/null
+            mv "$archive.tmp" "$archive"
+          else
+            echo "Using cached Ai Ai ZIP."
+          fi
+          unzip -p "$archive" "ai ai/ai ai.jar" > work/aiai.jar
+          test -s work/aiai.jar
+          jar_sha="$(sha256sum work/aiai.jar | cut -d' ' -f1)"
+          test "$jar_sha" = "6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95"
+          echo "Original Ai Ai JAR SHA256: $jar_sha" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Original Ai Ai JAR size: $(stat -c %s work/aiai.jar)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Cache JADX 1.5.7
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aiai/jadx-1.5.7.zip
+          key: aiai-jadx-1.5.7-linux-v1
+
+      - name: Download and verify JADX 1.5.7
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/aiai"
+          jadx_zip="$HOME/.cache/aiai/jadx-1.5.7.zip"
+          expected="1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3"
+          if [ ! -s "$jadx_zip" ] || [ "$(sha256sum "$jadx_zip" | cut -d' ' -f1)" != "$expected" ]; then
+            rm -f "$jadx_zip"
+            curl --fail --location --retry 4 --retry-all-errors \
+              "https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip" \
+              --output "$jadx_zip"
+          fi
+          actual="$(sha256sum "$jadx_zip" | cut -d' ' -f1)"
+          test "$actual" = "$expected"
+          echo "JADX 1.5.7 SHA256 verified: $actual" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p tools
+          unzip -q "$jadx_zip" -d tools
+          jadx_bin="$(find tools -type f -path '*/bin/jadx' | head -n 1)"
+          if [ -z "$jadx_bin" ]; then
+            echo "::error::JADX executable not found in release archive."
+            exit 1
+          fi
+          chmod +x "$jadx_bin"
+          echo "$jadx_bin" > work/jadx-bin.txt
+          "$jadx_bin" --version
+
+      - name: Restore or create JADX source cache
+        uses: actions/cache@v4
+        with:
+          path: jadx-source
+          key: aiai-jadx-source-v1-jadx-1.5.7-6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95
+
+      - name: Decompile complete Ai Ai JAR with JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker="jadx-source/.complete"
+          jar_sha="$(sha256sum work/aiai.jar | cut -d' ' -f1)"
+          if [ -f "$marker" ] && grep -qx "$jar_sha" "$marker"; then
+            echo "Restored matching JADX source cache."
+          else
+            rm -rf jadx-source
+            mkdir -p jadx-source/source
+            jadx_bin="$(cat work/jadx-bin.txt)"
+            set +e
+            "$jadx_bin" \
+              --output-dir jadx-source/source \
+              --no-res \
+              --threads-count 4 \
+              --decompilation-mode=auto \
+              --show-bad-code \
+              --log-level=warn \
+              work/aiai.jar \
+              > jadx-source/jadx.log 2>&1
+            result=$?
+            set -e
+            echo "$result" > jadx-source/jadx-exit-code.txt
+            tail -n 120 jadx-source/jadx.log || true
+            java_count="$(find jadx-source/source -type f -name '*.java' | wc -l)"
+            if [ "$java_count" -lt 100 ]; then
+              echo "::error::JADX emitted only $java_count Java files."
+              exit 1
+            fi
+            printf '%s\n' "$jar_sha" > "$marker"
+            echo "JADX emitted $java_count Java files (exit code $result)." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          java_count="$(find jadx-source/source -type f -name '*.java' | wc -l)"
+          echo "JADX Java source files: $java_count" | tee -a "$GITHUB_STEP_SUMMARY"
+          (
+            cd jadx-source/source
+            zip -q -r ../aiai-jadx-source.zip . -i '*.java'
+          )
+
+      - name: Compile JADX output with Java 21
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p jadx-classes
+          find jadx-source/source -type f -name '*.java' -print > jadx-sources.args
+          set +e
+          javac -Xmaxerrs 2000 -encoding UTF-8 -source 21 -target 21 -Xlint:none \
+            -d jadx-classes @jadx-sources.args > jadx-javac.log 2>&1
+          result=$?
+          set -e
+          echo "$result" > jadx-javac-exit-code.txt
+          error_count="$(grep -c 'error:' jadx-javac.log || true)"
+          class_count="$(find jadx-classes -type f -name '*.class' | wc -l)"
+          {
+            echo "JADX source compile exit code: $result"
+            echo "JADX javac errors: $error_count"
+            echo "JADX classes emitted: $class_count"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -n 180 jadx-javac.log || true
+
+      - name: Upload JADX source and compilation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiai-jadx-1.5.7-source-and-compile
+          path: |
+            jadx-source/aiai-jadx-source.zip
+            jadx-source/jadx.log
+            jadx-source/jadx-exit-code.txt
+            jadx-javac.log
+            jadx-javac-exit-code.txt
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 1
