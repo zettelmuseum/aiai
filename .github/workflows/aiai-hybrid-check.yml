@@ -321,7 +321,7 @@ jobs:
             aiai/core/domain/ParametersDialog
           )
           inputs=()
-          for class in "\${classes[@]}"; do
+          for class in "${classes[@]}"; do
             file="work/classes/$class.class"
             if [ ! -f "$file" ]; then
               echo "::error::Missing original class $file"
@@ -334,7 +334,7 @@ jobs:
             rm -rf procyon-alt
             mkdir -p procyon-alt/source
             java -Xmx4g -jar "$HOME/.cache/aiai/procyon-decompiler-0.6.0.jar" \
-              -o procyon-alt/source "\${inputs[@]}" > procyon-alt/procyon.log 2>&1 || true
+              -o procyon-alt/source "${inputs[@]}" > procyon-alt/procyon.log 2>&1 || true
             printf '%s\n' "$jar_sha" > procyon-alt/.complete
           else
             echo "Using cached targeted Procyon source."
@@ -344,7 +344,7 @@ jobs:
           if [ ! -f cfr-alt/.complete ] || ! grep -qx "$jar_sha" cfr-alt/.complete; then
             rm -rf cfr-alt
             mkdir -p cfr-alt/source
-            java -Xmx4g -jar "$HOME/.cache/aiai/cfr-0.152.jar" "\${inputs[@]}" \
+            java -Xmx4g -jar "$HOME/.cache/aiai/cfr-0.152.jar" "${inputs[@]}" \
               --outputdir cfr-alt/source \
               --silent true \
               --comments false \
@@ -377,7 +377,7 @@ jobs:
           fi
           if [ -d cfr-alt/source ]; then
             while IFS= read -r -d '' src; do
-              rel="\${src#cfr-alt/source/}"
+              rel="${src#cfr-alt/source/}"
               if grep -qE '\*\* GOTO|break label[0-9]+;' "$src"; then
                 echo "Not applying CFR $rel due to unresolved control-flow labels."
                 continue
