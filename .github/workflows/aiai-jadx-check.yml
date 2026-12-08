@@ -112,7 +112,7 @@ jobs:
               --output-dir jadx-source/source \
               --no-res \
               --threads-count 4 \
-              --decompilation-mode=auto \
+              --decompilation-mode auto \
               --show-bad-code \
               --log-level=warn \
               work/aiai.jar \
