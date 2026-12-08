@@ -179,7 +179,7 @@ jobs:
           p = Path("aiai-android/common/src/main/desktop/java/aiai/Main.java")
           text = p.read_text(encoding="utf-8")
           old = "} else if (version < 21) {"
-          new = "} else if (version < 17 && !Boolean.getBoolean(\\"aiai.android.port\\")) {"
+          new = '} else if (version < 17 && !Boolean.getBoolean("aiai.android.port")) {'
           if old not in text:
               raise SystemExit("Could not locate Ai Ai Java-version check")
           p.write_text(text.replace(old, new, 1), encoding="utf-8")
