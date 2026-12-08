@@ -176,7 +176,7 @@ jobs:
           } | tee -a probe/report.md
           cat probe/report.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Diagnose incomplete entry class and JavaFX payload
+      - name: Test D8 conversion with all packaged JARs
         shell: bash
         run: |
           set -euo pipefail
