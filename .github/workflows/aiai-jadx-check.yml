@@ -114,7 +114,7 @@ jobs:
               --threads-count 4 \
               --decompilation-mode auto \
               --show-bad-code \
-              --log-level=warn \
+              --log-level warn \
               work/aiai.jar \
               > jadx-source/jadx.log 2>&1
             result=$?
