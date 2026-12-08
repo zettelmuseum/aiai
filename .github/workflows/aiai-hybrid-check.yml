@@ -45,6 +45,12 @@ jobs:
           path: ~/.cache/aiai/procyon-decompiler-0.6.0.jar
           key: aiai-procyon-0.6.0-v1
 
+      - name: Cache CFR 0.152
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aiai/cfr-0.152.jar
+          key: aiai-cfr-0.152-v1
+
       - name: Stage source and extract original classes
         shell: bash
         run: |
@@ -54,7 +60,7 @@ jobs:
             echo "::error::Vineflower cache for the expected original JAR was not restored."
             exit 1
           fi
-          mkdir -p "$HOME/.cache/aiai" work/classes procyon-selected/source hybrid-source
+          mkdir -p "$HOME/.cache/aiai" work/classes procyon-selected/source cfr-selected/source hybrid-source
           archive="$HOME/.cache/aiai/ai-ai.zip"
           if [ ! -s "$archive" ] || ! unzip -tq "$archive" >/dev/null 2>&1; then
             rm -f "$archive"
@@ -149,6 +155,77 @@ jobs:
           cp -a procyon-selected/source/. hybrid-source/
           echo "Hybrid Java files: $(find hybrid-source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Try CFR on the remaining compile-failing classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cfr="$HOME/.cache/aiai/cfr-0.152.jar"
+          expected="f686e8f3ded377d7bc87d216a90e9e9512df4156e75b06c655a16648ae8765b2"
+          if [ ! -s "$cfr" ] || [ "$(sha256sum "$cfr" | cut -d' ' -f1)" != "$expected" ]; then
+            rm -f "$cfr"
+            curl --fail --location --retry 4 --retry-all-errors \
+              "https://github.com/leibnitz27/cfr/releases/download/0.152/cfr-0.152.jar" \
+              --output "$cfr"
+          fi
+          test "$(sha256sum "$cfr" | cut -d' ' -f1)" = "$expected"
+
+          classes=(
+            aiai/analysis/performance/Performance
+            aiai/core/domain/ParametersDialog
+            aiai/analysis/Play
+            aiai/gui/dialogue/puzzles/PuzzleGeneratorWorker
+            game/kato/saiju/SaijuGame
+            aiai/gui/dialogue/GameLister
+            world/topology/Andalusia
+            game/parker/CamelotGame
+            game/ae/benediction/BenedictionGame
+            game/Shibumi/ShibumiGames
+            mogal/ops/game/op/action/SurroundCapture
+            mogal/ops/game/op/action/Ko
+            mogal/ops/game/rule/evaluate/SurroundCapture
+            aiai/Context
+            aiai/gui/dialogue/NaviaDratpArmySelection
+            aiai/gui/dialogue/MglArenaComparison
+            aiai/analysis/statistics/report/Performance
+            org/eclipse/jdt/internal/jarinjarloader/JarRsrcLoader
+          )
+          inputs=()
+          for class in "\${classes[@]}"; do
+            file="work/classes/$class.class"
+            if [ ! -f "$file" ]; then
+              echo "::warning::No original class file at $file; skipping."
+              continue
+            fi
+            inputs+=("$file")
+          done
+
+          set +e
+          java -Xmx4g -jar "$cfr" "\${inputs[@]}" \
+            --outputdir cfr-selected/source \
+            --silent true \
+            --comments false \
+            --showversion false \
+            --forcetopsort true \
+            --forcetopsortaggress true \
+            --forcecondpropagate true \
+            --forcereturningifs true \
+            --aggressivedocopy 2 \
+            --lenient true \
+            --allowcorrecting true \
+            --labelledblocks true \
+            --eclipse true \
+            > cfr-selected/cfr.log 2>&1
+          result=$?
+          set -e
+          echo "$result" > cfr-selected/cfr-exit-code.txt
+          java_count="$(find cfr-selected/source -type f -name '*.java' | wc -l)"
+          echo "CFR replacement source files: $java_count (exit code $result)" | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -n 100 cfr-selected/cfr.log || true
+          if [ "$java_count" -gt 0 ]; then
+            cp -a cfr-selected/source/. hybrid-source/
+          fi
+          echo "Hybrid Java files after CFR: $(find hybrid-source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Compile hybrid source with Java 21
         shell: bash
         run: |
@@ -183,6 +260,8 @@ jobs:
             aiai-hybrid-source.zip
             procyon-selected/procyon.log
             procyon-selected/procyon-exit-code.txt
+            cfr-selected/cfr.log
+            cfr-selected/cfr-exit-code.txt
             hybrid-javac.log
             hybrid-javac-exit-code.txt
           if-no-files-found: warn
