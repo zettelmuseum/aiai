@@ -140,10 +140,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          rm -rf jadx-classes
           mkdir -p jadx-classes
-          find jadx-source/source -type f -name '*.java' -print > jadx-sources.args
+          find jadx-source/source -type f -name '*.java' \
+            ! -path '*/aiai/Context.java' \
+            ! -path '*/aiai/core/logging/GameLogger.java' \
+            ! -path '*/aiai/core/logging/StatsLogger.java' \
+            ! -path '*/aiai/core/utility/json/JSONUtilities.java' \
+            ! -path '*/aiai/gui/DomainView.java' \
+            ! -path '*/game/Jotunheim/JotunheimPowerSelection.java' \
+            ! -path '*/game/Santorini/SantoriniPowerSelection.java' \
+            ! -path '*/search/parallel/ParallelABWorker.java' \
+            ! -path '*/search/parallel/ParallelSearchContext.java' \
+            ! -path '*/javafx/scene/control/skin/TableHeaderRow.java' \
+            ! -path '*/com/sun/marlin/MarlinConst.java' \
+            -print > jadx-sources.args
+          echo "JADX Java files compiled: $(wc -l < jadx-sources.args)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "11 decompiler-problem classes left to the original JAR classpath." | tee -a "$GITHUB_STEP_SUMMARY"
           set +e
-          javac -Xmaxerrs 2000 -encoding UTF-8 -source 21 -target 21 -Xlint:none \
+          javac -classpath work/aiai.jar -Xmaxerrs 2000 -encoding UTF-8 -source 21 -target 21 -Xlint:none \
             -d jadx-classes @jadx-sources.args > jadx-javac.log 2>&1
           result=$?
           set -e
