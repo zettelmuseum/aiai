@@ -123,7 +123,7 @@ jobs:
             game/VincentEveraert/exxit/Exxit
           )
           inputs=()
-          for class in "\${classes[@]}"; do
+          for class in "${classes[@]}"; do
             file="work/classes/$class.class"
             if [ ! -f "$file" ]; then
               echo "::error::Missing original class file: $file"
@@ -133,7 +133,7 @@ jobs:
           done
 
           set +e
-          java -Xmx4g -jar "$procyon" -o procyon-selected/source "\${inputs[@]}" \
+          java -Xmx4g -jar "$procyon" -o procyon-selected/source "${inputs[@]}" \
             > procyon-selected/procyon.log 2>&1
           result=$?
           set -e
