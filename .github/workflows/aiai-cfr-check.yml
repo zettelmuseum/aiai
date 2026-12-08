@@ -151,6 +151,93 @@ jobs:
           } >> cfr-source/PORTING-REPORT.md
           tail -n 160 cfr-javac.log || true
 
+
+      - name: Restore or create CFR recovery source cache
+        uses: actions/cache@v4
+        with:
+          path: cfr-source-recovery
+          key: aiai-cfr-source-recovery-v1-cfr-0.152-jar2026-11-v1
+
+      - name: Decompile with CFR recovery options
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar_sha="$(sha256sum work/aiai.jar | cut -d' ' -f1)"
+          marker="cfr-source-recovery/.complete"
+          if [ -f "$marker" ] && grep -qx "$jar_sha" "$marker"; then
+            echo "Restored matching CFR recovery source cache."
+          else
+            rm -rf cfr-source-recovery
+            mkdir -p cfr-source-recovery/source
+            cfr="$HOME/.cache/aiai/cfr-0.152.jar"
+            set +e
+            java -Xmx5g -jar "$cfr" work/aiai.jar \
+              --outputdir cfr-source-recovery/source \
+              --silent true \
+              --comments false \
+              --showversion false \
+              --recover true \
+              --forcetopsort true \
+              --forceretpropagate true \
+              --recovertypeclash true \
+              --lenient true \
+              --allowcorrecting true \
+              --labelledblocks true \
+              --eclipse true \
+              > cfr-source-recovery/cfr.log 2>&1
+            result=$?
+            set -e
+            echo "$result" > cfr-source-recovery/cfr-exit-code.txt
+            tail -n 100 cfr-source-recovery/cfr.log || true
+            java_count="$(find cfr-source-recovery/source -type f -name '*.java' | wc -l)"
+            if [ "$java_count" -lt 100 ]; then
+              echo "::error::CFR recovery emitted only $java_count Java files."
+              exit 1
+            fi
+            printf '%s\n' "$jar_sha" > "$marker"
+            echo "CFR recovery emitted $java_count Java source files (exit code $result)." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          (
+            cd cfr-source-recovery/source
+            zip -q -r ../aiai-cfr-recovery-source.zip . -i '*.java'
+          )
+
+      - name: Compile CFR recovery output with Java 21
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p cfr-recovery-classes
+          find cfr-source-recovery/source -type f -name '*.java' -print > cfr-recovery-sources.args
+          set +e
+          javac -encoding UTF-8 -source 21 -target 21 -Xlint:none \
+            -d cfr-recovery-classes @cfr-recovery-sources.args > cfr-recovery-javac.log 2>&1
+          result=$?
+          set -e
+          echo "$result" > cfr-recovery-javac-exit-code.txt
+          error_count="$(grep -c 'error:' cfr-recovery-javac.log || true)"
+          class_count="$(find cfr-recovery-classes -type f -name '*.class' | wc -l)"
+          {
+            echo "CFR recovery compile exit code: $result"
+            echo "CFR recovery javac errors: $error_count"
+            echo "CFR recovery classes emitted: $class_count"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -n 160 cfr-recovery-javac.log || true
+
+      - name: Upload CFR recovery source and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiai-cfr-0.152-recovery-source-and-compile
+          path: |
+            cfr-source-recovery/aiai-cfr-recovery-source.zip
+            cfr-source-recovery/cfr.log
+            cfr-source-recovery/cfr-exit-code.txt
+            cfr-recovery-javac.log
+            cfr-recovery-javac-exit-code.txt
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 1
+
       - name: Upload CFR source and compile diagnostics
         if: always()
         uses: actions/upload-artifact@v4
