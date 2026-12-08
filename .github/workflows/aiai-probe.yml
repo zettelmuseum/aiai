@@ -113,13 +113,16 @@ jobs:
           find probe/unpacked -type f \( -iname '*.so' -o -iname '*.dll' -o -iname '*.dylib' \) -print >> probe/report.md || true
 
           cat probe/report.md >> "$GITHUB_STEP_SUMMARY"
+          echo "::group::Ai Ai inspection report"
+          cat probe/report.md
+          echo "::endgroup::"
 
       - name: Test D8 conversion of the actual Java 21 JAR
         shell: bash
         run: |
           set -euo pipefail
           SDK_ROOT="$ANDROID_HOME"
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           D8="$SDK_ROOT/build-tools/35.0.0/d8"
           mkdir -p probe/dex
@@ -138,6 +141,7 @@ jobs:
             fi
           } >> probe/report.md
           cat probe/report.md >> "$GITHUB_STEP_SUMMARY"
+          cat probe/report.md
 
       - name: Upload compatibility report
         if: always()
