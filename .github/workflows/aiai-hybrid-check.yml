@@ -261,6 +261,170 @@ jobs:
             zip -q -r ../aiai-hybrid-source.zip . -i '*.java'
           )
 
+
+      - name: Restore or create targeted Procyon class variants
+        uses: actions/cache@v4
+        with:
+          path: procyon-alt
+          key: aiai-procyon-alt-37-v1-6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95
+
+      - name: Restore or create targeted CFR class variants
+        uses: actions/cache@v4
+        with:
+          path: cfr-alt
+          key: aiai-cfr-alt-37-v1-6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95
+
+      - name: Decompile remaining 37 problem classes with both decompilers
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="6d66866b861895daab23afcba8dc4eaf5d2b9682931d55688cab08ac443f8f95"
+          jar_sha="$(sha256sum work/aiai.jar | cut -d' ' -f1)"
+          test "$jar_sha" = "$expected"
+          classes=(
+            game/Shibumi/ShibumiGames
+            aiai/core/domain/DomainWrapper
+            game/Jotunheim/JotunheimGame
+            game/Jotunheim/JotunheimHeuristics
+            game/Jotunheim/JotunheimPowerSelection
+            game/trad/fanorona/Fanorona
+            game/teubner/laniakea/LaniakeaGame
+            game/LineGames
+            game/walton/dale/archworm/ArchwormGame
+            game/clark_corey/faust/FaustGame
+            game/Santorini/SantoriniGame
+            game/Santorini/SantoriniHeuristics
+            game/Santorini/SantoriniOracle
+            game/Santorini/SantoriniPowerSelection
+            game/VincentEveraert/tortuga/Tortuga
+            game/NaviaDratp2/NaviaDratpGame
+            game/LineGamesRadials
+            game/gess/Gess2
+            game/asmv/ActualSizeMayVary
+            game/kato/saiju/SaijuGame
+            game/LBM/pilo/PiloGame
+            aiai/core/graphics/ImageProcessing
+            game/ae/benediction/BenedictionGame
+            game/linear_pursuit/LPGame
+            game/parker/CamelotGame
+            game/TixFamily/TixPiece
+            game/TixFamily/TixGame
+            aiai/analysis/Play
+            aiai/analysis/performance/Performance
+            aiai/analysis/statistics/report/Performance
+            aiai/gui/dialogue/MglArenaComparison
+            mogal/ops/game/op/action/SurroundCapture
+            mogal/ops/game/op/action/Ko
+            mogal/ops/game/rule/evaluate/SurroundCapture
+            aiai/Context
+            aiai/gui/dialogue/GameLister
+            aiai/core/domain/ParametersDialog
+          )
+          inputs=()
+          for class in "\${classes[@]}"; do
+            file="work/classes/$class.class"
+            if [ ! -f "$file" ]; then
+              echo "::error::Missing original class $file"
+              exit 1
+            fi
+            inputs+=("$file")
+          done
+
+          if [ ! -f procyon-alt/.complete ] || ! grep -qx "$jar_sha" procyon-alt/.complete; then
+            rm -rf procyon-alt
+            mkdir -p procyon-alt/source
+            java -Xmx4g -jar "$HOME/.cache/aiai/procyon-decompiler-0.6.0.jar" \
+              -o procyon-alt/source "\${inputs[@]}" > procyon-alt/procyon.log 2>&1 || true
+            printf '%s\n' "$jar_sha" > procyon-alt/.complete
+          else
+            echo "Using cached targeted Procyon source."
+          fi
+          echo "Targeted Procyon files: $(find procyon-alt/source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          if [ ! -f cfr-alt/.complete ] || ! grep -qx "$jar_sha" cfr-alt/.complete; then
+            rm -rf cfr-alt
+            mkdir -p cfr-alt/source
+            java -Xmx4g -jar "$HOME/.cache/aiai/cfr-0.152.jar" "\${inputs[@]}" \
+              --outputdir cfr-alt/source \
+              --silent true \
+              --comments false \
+              --showversion false \
+              --forcetopsort true \
+              --forcetopsortaggress true \
+              --forcecondpropagate true \
+              --forcereturningifs true \
+              --aggressivedocopy 2 \
+              --lenient true \
+              --allowcorrecting true \
+              --labelledblocks true \
+              --eclipse true \
+              > cfr-alt/cfr.log 2>&1 || true
+            printf '%s\n' "$jar_sha" > cfr-alt/.complete
+          else
+            echo "Using cached targeted CFR source."
+          fi
+          echo "Targeted CFR files: $(find cfr-alt/source -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compile Procyon and CFR candidate variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf candidate-procyon candidate-cfr candidate-procyon-classes candidate-cfr-classes
+          cp -a hybrid-source candidate-procyon
+          cp -a hybrid-source candidate-cfr
+          if [ -d procyon-alt/source ]; then
+            cp -a procyon-alt/source/. candidate-procyon/
+          fi
+          if [ -d cfr-alt/source ]; then
+            while IFS= read -r -d '' src; do
+              rel="\${src#cfr-alt/source/}"
+              if grep -qE '\*\* GOTO|break label[0-9]+;' "$src"; then
+                echo "Not applying CFR $rel due to unresolved control-flow labels."
+                continue
+              fi
+              mkdir -p "candidate-cfr/$(dirname "$rel")"
+              cp "$src" "candidate-cfr/$rel"
+            done < <(find cfr-alt/source -type f -name '*.java' -print0)
+          fi
+
+          for variant in procyon cfr; do
+            mkdir -p "candidate-$variant-classes"
+            find "candidate-$variant" -type f -name '*.java' -print > "candidate-$variant-sources.args"
+            set +e
+            javac -Xmaxerrs 2000 -encoding UTF-8 -source 21 -target 21 -Xlint:none \
+              -d "candidate-$variant-classes" @"candidate-$variant-sources.args" \
+              > "candidate-$variant-javac.log" 2>&1
+            result=$?
+            set -e
+            errors="$(grep -c 'error:' "candidate-$variant-javac.log" || true)"
+            classes="$(find "candidate-$variant-classes" -type f -name '*.class' | wc -l)"
+            {
+              echo "$variant candidate compile exit code: $result"
+              echo "$variant candidate javac errors: $errors"
+              echo "$variant candidate classes emitted: $classes"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            (
+              cd "candidate-$variant"
+              zip -q -r "../aiai-$variant-candidate.zip" . -i '*.java'
+            )
+          done
+
+      - name: Upload targeted decompiler comparisons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiai-targeted-procyon-cfr-comparison
+          path: |
+            aiai-procyon-candidate.zip
+            aiai-cfr-candidate.zip
+            candidate-procyon-javac.log
+            candidate-cfr-javac.log
+            procyon-alt/procyon.log
+            cfr-alt/cfr.log
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 1
+
       - name: Upload hybrid source and compile diagnostics
         if: always()
         uses: actions/upload-artifact@v4
