@@ -240,10 +240,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          rm -rf hybrid-classes
           mkdir -p hybrid-classes
           find hybrid-source -type f -name '*.java' -print > hybrid-sources.args
           set +e
-          javac -Xmaxerrs 2000 -encoding UTF-8 -source 21 -target 21 -Xlint:none \
+          javac -classpath work/aiai.jar -Xmaxerrs 2000 -encoding UTF-8 -source 21 -target 21 -Xlint:none \
             -d hybrid-classes @hybrid-sources.args > hybrid-javac.log 2>&1
           result=$?
           set -e
