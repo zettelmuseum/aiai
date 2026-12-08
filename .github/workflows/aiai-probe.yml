@@ -27,14 +27,40 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # The upstream ZIP is versioned by its 2026/11 URL. Increment this
+      # cache key manually if the publisher replaces that file in place.
+      - name: Cache original Ai Ai distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aiai/ai-ai.zip
+          key: aiai-archive-v1-2026-11
+
+      - name: Cache Android SDK components
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+            ~/.android/cache
+          key: android-sdk-v1-${{ runner.os }}-api35-build-tools35.0.0
+
       - name: Download and inspect Ai Ai distribution
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p probe
-          curl --fail --location --retry 4 --retry-all-errors \
-            "http://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
-            --output probe/ai-ai.zip
+          mkdir -p probe "$HOME/.cache/aiai"
+          ARCHIVE="$HOME/.cache/aiai/ai-ai.zip"
+          if [ ! -s "$ARCHIVE" ] || ! unzip -tq "$ARCHIVE" >/dev/null 2>&1; then
+            rm -f "$ARCHIVE"
+            curl --fail --location --retry 4 --retry-all-errors \
+              "http://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
+              --output "$ARCHIVE.tmp"
+            unzip -tq "$ARCHIVE.tmp" >/dev/null
+            mv "$ARCHIVE.tmp" "$ARCHIVE"
+          else
+            echo "Using cached Ai Ai ZIP: $ARCHIVE"
+          fi
+          cp "$ARCHIVE" probe/ai-ai.zip
           echo "Archive size:"
           du -h probe/ai-ai.zip
           echo "Archive contents:"
