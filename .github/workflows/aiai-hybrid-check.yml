@@ -190,7 +190,7 @@ jobs:
             org/eclipse/jdt/internal/jarinjarloader/JarRsrcLoader
           )
           inputs=()
-          for class in "\${classes[@]}"; do
+          for class in "${classes[@]}"; do
             file="work/classes/$class.class"
             if [ ! -f "$file" ]; then
               echo "::warning::No original class file at $file; skipping."
@@ -200,7 +200,7 @@ jobs:
           done
 
           set +e
-          java -Xmx4g -jar "$cfr" "\${inputs[@]}" \
+          java -Xmx4g -jar "$cfr" "${inputs[@]}" \
             --outputdir cfr-selected/source \
             --silent true \
             --comments false \
