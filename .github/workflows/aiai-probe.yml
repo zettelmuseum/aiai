@@ -1,0 +1,151 @@
+name: Ai Ai Android compatibility probe
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aiai-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aiai-probe
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download and inspect Ai Ai distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p probe
+          curl --fail --location --retry 4 --retry-all-errors \
+            "https://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip" \
+            --output probe/ai-ai.zip
+          echo "Archive size:"
+          du -h probe/ai-ai.zip
+          echo "Archive contents:"
+          unzip -l probe/ai-ai.zip | sed -n '1,180p'
+          mkdir -p probe/unpacked
+          unzip -q probe/ai-ai.zip -d probe/unpacked
+
+          mapfile -t jars < <(find probe/unpacked -type f -iname '*.jar' | sort)
+          if [ "\${#jars[@]}" -eq 0 ]; then
+            echo "::error::The distribution contains no JAR file."
+            exit 1
+          fi
+
+          selected=""
+          for candidate in "\${jars[@]}"; do
+            if unzip -p "$candidate" META-INF/MANIFEST.MF 2>/dev/null | grep -qi '^Main-Class:'; then
+              selected="$candidate"
+              break
+            fi
+          done
+          if [ -z "$selected" ]; then
+            selected="\${jars[0]}"
+          fi
+          cp "$selected" probe/aiai.jar
+          {
+            echo "## Ai Ai archive"
+            echo
+            echo "- Download URL: https://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip"
+            echo "- Archive bytes: $(stat -c %s probe/ai-ai.zip)"
+            echo "- JAR count: \${#jars[@]}"
+            echo "- Selected JAR: $selected"
+            echo
+            echo "Manifest:"
+            unzip -p probe/aiai.jar META-INF/MANIFEST.MF || true
+            echo
+            echo "Bytecode class-file versions:"
+          } > probe/report.md
+
+          python3 - <<'PY' >> probe/report.md
+          import collections, struct, zipfile
+          z = zipfile.ZipFile("probe/aiai.jar")
+          versions = collections.Counter()
+          classes = 0
+          awt = swing = javafx = native = 0
+          for name in z.namelist():
+              if not name.endswith(".class"):
+                  continue
+              classes += 1
+              data = z.read(name)
+              if len(data) >= 8 and data[:4] == b"\xca\xfe\xba\xbe":
+                  versions[struct.unpack(">H", data[6:8])[0]] += 1
+              awt += int(name.startswith("java/awt/"))
+              swing += int(name.startswith("javax/swing/"))
+              javafx += int(name.startswith("javafx/"))
+              native += int(b"System.loadLibrary" in data or b" native " in data)
+          print(f"Class files: {classes}")
+          print(f"Class-file major versions: {dict(sorted(versions.items()))}")
+          print(f"Contains bundled AWT classes: {bool(awt)}")
+          print(f"Contains bundled Swing classes: {bool(swing)}")
+          print(f"Contains bundled JavaFX classes: {bool(javafx)}")
+          print(f"Classes with native-loading/native-method markers (rough scan): {native}")
+          PY
+
+          {
+            echo
+            echo "Java module dependencies (jdeps):"
+            jdeps --multi-release 21 --ignore-missing-deps --print-module-deps probe/aiai.jar 2>&1 || true
+            echo
+            echo "Desktop API references:"
+            jdeps --multi-release 21 --ignore-missing-deps -verbose:class probe/aiai.jar 2>&1 \
+              | grep -E 'java\.(awt|beans|desktop)|javax\.(swing|imageio|accessibility)|javafx|not found' \
+              | head -n 180 || true
+            echo
+            echo "Native library files:"
+          } >> probe/report.md
+          find probe/unpacked -type f \( -iname '*.so' -o -iname '*.dll' -o -iname '*.dylib' \) -print >> probe/report.md || true
+
+          cat probe/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test D8 conversion of the actual Java 21 JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="\${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          D8="$SDK_ROOT/build-tools/35.0.0/d8"
+          mkdir -p probe/dex
+          set +e
+          "$D8" --min-api 29 --output probe/dex probe/aiai.jar > probe/d8.log 2>&1
+          result=$?
+          set -e
+          {
+            echo
+            echo "D8 conversion result:"
+            echo "Exit code: $result"
+            cat probe/d8.log
+            if [ "$result" -eq 0 ]; then
+              echo "D8 produced:"
+              ls -lh probe/dex
+            fi
+          } >> probe/report.md
+          cat probe/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload compatibility report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aiai-android-compatibility-report
+          path: |
+            probe/report.md
+            probe/d8.log
+          if-no-files-found: warn
+          retention-days: 7
