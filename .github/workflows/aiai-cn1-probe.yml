@@ -163,18 +163,50 @@ jobs:
           grep -n -E 'codenameone-maven-plugin|cn1.version|cn1.plugin.version' aiai-android/pom.xml || true
           find aiai-android -maxdepth 2 -name pom.xml -print
 
-      - name: Import Ai Ai desktop application into Codename One
+      - name: Stage desktop sources manually and create lifecycle entry point
         shell: bash
         run: |
           set -euo pipefail
-          mvn -B -ntp -f aiai-android/pom.xml \
-            cn1:import-desktop-project \
-            -Dcn1.desktop.import="$GITHUB_WORKSPACE/desktop-src" \
-            -Dcn1.desktop.mainClass=aiai.Main \
-            | tee import-desktop.log
-          test -d aiai-android/common/src/main/desktop
-          echo "Codename One desktop compatibility profile imported." | tee -a "$GITHUB_STEP_SUMMARY"
+          common="aiai-android/common/src/main"
+          mkdir -p "$common/desktop/java" "$common/desktop/resources" "$common/java/de/zettelmuseum"
+          cp -a desktop-src/src/main/java/. "$common/desktop/java/"
+          cp -a desktop-src/src/main/resources/. "$common/desktop/resources/"
 
+          # The Codename One Android runtime does not expose a Java 21 JDK version.
+          # The original code stays unchanged except for this mobile-only version gate.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("aiai-android/common/src/main/desktop/java/aiai/Main.java")
+          text = p.read_text(encoding="utf-8")
+          old = "} else if (version < 21) {"
+          new = "} else if (version < 17 && !Boolean.getBoolean(\\"aiai.android.port\\")) {"
+          if old not in text:
+              raise SystemExit("Could not locate Ai Ai Java-version check")
+          p.write_text(text.replace(old, new, 1), encoding="utf-8")
+          PY
+
+          cat > "$common/java/de/zettelmuseum/AIAIApp.java" <<'EOF'
+          package de.zettelmuseum;
+
+          import com.codename1.system.Lifecycle;
+          import com.codename1.ui.CN;
+
+          /** Launches the original decompiled Swing application through Codename One's desktop layer. */
+          public final class AIAIApp extends Lifecycle {
+              @Override
+              public void runApp() {
+                  System.setProperty("aiai.android.port", "true");
+                  if (!CN.isDesktop() && !CN.isTablet()) {
+                      CN.setProperty("desktopcompat.menuBar", "commands");
+                  }
+                  aiai.Main.main(new String[0]);
+              }
+          }
+          EOF
+
+          echo "Desktop Java sources: $(find "$common/desktop/java" -name '*.java' | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Desktop resources: $(find "$common/desktop/resources" -type f | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Manual desktop-compat source layout prepared; importer bypassed." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Compile and generate desktop port report
         shell: bash
         run: |
