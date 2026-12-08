@@ -42,21 +42,21 @@ jobs:
           mkdir -p probe/unpacked
           unzip -q probe/ai-ai.zip -d probe/unpacked
 
-          mapfile -t jars < <(find probe/unpacked -type f -iname '*.jar' | sort)
-          if [ "\${#jars[@]}" -eq 0 ]; then
+          jar_count=$(find probe/unpacked -type f -iname '*.jar' | wc -l)
+          if [ "$jar_count" -eq 0 ]; then
             echo "::error::The distribution contains no JAR file."
             exit 1
           fi
 
           selected=""
-          for candidate in "\${jars[@]}"; do
+          while IFS= read -r candidate; do
             if unzip -p "$candidate" META-INF/MANIFEST.MF 2>/dev/null | grep -qi '^Main-Class:'; then
               selected="$candidate"
               break
             fi
-          done
+          done < <(find probe/unpacked -type f -iname '*.jar' | sort)
           if [ -z "$selected" ]; then
-            selected="\${jars[0]}"
+            selected=$(find probe/unpacked -type f -iname '*.jar' | sort | sed -n '1p')
           fi
           cp "$selected" probe/aiai.jar
           {
@@ -64,7 +64,7 @@ jobs:
             echo
             echo "- Download URL: https://mrraow.com/wp-content/uploads/2026/11/ai-ai.zip"
             echo "- Archive bytes: $(stat -c %s probe/ai-ai.zip)"
-            echo "- JAR count: \${#jars[@]}"
+            echo "- JAR count: $jar_count"
             echo "- Selected JAR: $selected"
             echo
             echo "Manifest:"
@@ -118,7 +118,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="\${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDK_ROOT="$ANDROID_HOME"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           D8="$SDK_ROOT/build-tools/35.0.0/d8"
