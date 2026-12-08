@@ -225,7 +225,7 @@ jobs:
             while IFS= read -r -d '' src; do
               rel="${src#cfr-selected/source/}"
               case "$rel" in
-                aiai/analysis/performance/Performance.java|aiai/core/domain/ParametersDialog.java|aiai/analysis/Play.java|mogal/ops/game/rule/evaluate/SurroundCapture.java|game/ae/benediction/BenedictionGame.java|game/Shibumi/ShibumiGames.java|mogal/ops/game/op/action/SurroundCapture.java|mogal/ops/game/op/action/Ko.java)
+                aiai/analysis/performance/Performance.java|aiai/core/domain/ParametersDialog.java|aiai/analysis/Play.java|mogal/ops/game/rule/evaluate/SurroundCapture.java|game/ae/benediction/BenedictionGame.java|game/Shibumi/ShibumiGames.java|mogal/ops/game/op/action/SurroundCapture.java|mogal/ops/game/op/action/Ko.java|game/parker/CamelotGame.java)
                   echo "Keeping Procyon version for $rel (CFR emitted invalid GOTO bytecode structure)."
                   continue
                   ;;
